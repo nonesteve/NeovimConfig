@@ -12,11 +12,11 @@ return {
         },
         signcolumn = true,  -- 确保开启侧边栏
         numhl = true,       -- 只让行号变色，保持代码区干净
-        word_diff = true,
+        -- word_diff = true,
     },
     keys = {
-        { "gh", ":Gitsigns preview_hunk<CR>", desc = "Git 预览" },
-        { "gd", ":Gitsigns diffthis<CR>", desc = "Git 分屏对比" },
+        { "gp", ":Gitsigns preview_hunk<CR>", desc = "Git 预览" },
+        { "gf", ":Gitsigns diffthis<CR>", desc = "Git 分屏对比" },
         { "]c", ":Gitsigns next_hunk<CR>", desc = "下一处改动" },
         { "[c", ":Gitsigns prev_hunk<CR>", desc = "上一处改动" },
     },

@@ -5,12 +5,12 @@ return {
         cmd = "IncRename",
         opts = {}
     },
-    {
-        "j-hui/fidget.nvim",
-        version = "v1.6.1",
-        event = "LspAttach",
-        opts = {},
-    },
+    -- {
+    --     "j-hui/fidget.nvim",
+    --     version = "v1.6.1",
+    --     event = "LspAttach",
+    --     opts = {},
+    -- },
     {
         "echasnovski/mini.icons",
         version = "v0.17.0",
@@ -62,13 +62,4 @@ return {
             },
         },
     },
-    {
-        "echasnovski/mini.comment",
-        version = "v0.17.0",
-        event = "VeryLazy",
-        opts = {
-            options = {},
-        },
-    },
-
 }

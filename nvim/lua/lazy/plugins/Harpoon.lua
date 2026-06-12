@@ -18,7 +18,7 @@ return {
 
         -- 核心快捷键
         -- <leader>a: 将当前文件标记（固定）到 Harpoon
-        vim.keymap.set("n", "<leader>a", function()
+        vim.keymap.set("n", "<C-a>", function()
         local harpoon = require("harpoon")
         local item = {
             value = vim.api.nvim_buf_get_name(0),
@@ -50,17 +50,17 @@ return {
         vim.keymap.set("n", "<C-e>", function() 
             harpoon.ui:toggle_quick_menu(harpoon:list()) 
         end, { desc = "Harpoon Menu" })
-        -- <leader>c: 清空整个 Harpoon 列表 (谨慎使用)
-        vim.keymap.set("n", "<leader>c", function()
+        -- <C-c>: 清空整个 Harpoon 列表 (谨慎使用)
+        vim.keymap.set("n", "<C-c>", function()
             local harpoon = require("harpoon")
             harpoon:list():clear()
         end, { desc = "Harpoon Clear All" })
 
         -- 极速直达 (嵌入式调试最常用)
-        -- 按 Alt + 数字直接跳到对应的核心文件
-        vim.keymap.set("n", "<M-1>", function() harpoon:list():select(1) end)
-        vim.keymap.set("n", "<M-2>", function() harpoon:list():select(2) end)
-        vim.keymap.set("n", "<M-3>", function() harpoon:list():select(3) end)
-        vim.keymap.set("n", "<M-4>", function() harpoon:list():select(4) end)
+        -- 按 Ctrl + 数字直接跳到对应的核心文件
+        vim.keymap.set("n", "<C-1>", function() harpoon:list():select(1) end)
+        vim.keymap.set("n", "<C-2>", function() harpoon:list():select(2) end)
+        vim.keymap.set("n", "<C-3>", function() harpoon:list():select(3) end)
+        vim.keymap.set("n", "<C-4>", function() harpoon:list():select(4) end)
     end,
 }

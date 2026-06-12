@@ -59,7 +59,7 @@ return {
                     format = "lsp_progress", -- 使用美化过的格式
                 },
             },
-            notify = { enabled = true, view = "notify" },
+            -- notify = { enabled = true, view = "notify" },
             views = {
                 cmdline_popup = {
                     border = { style = "rounded" },

@@ -32,10 +32,7 @@ map("n", "<leader>wh", "<C-w>s", { desc = "横向分屏" })
 map("n", "<leader>wc", "<C-w>c", { desc = "关闭当前窗口" })
 
 -- ---------- 插件 LSP-CONFGI ---------- ---
-map("n", "<leader>d", vim.diagnostic.open_float, { desc = "显示行诊断" })
-map("n", "[d", vim.diagnostic.goto_prev, { desc = "上一个诊断" })
-map("n", "]d", vim.diagnostic.goto_next, { desc = "下一个诊断" })
--- map("n", "gd", "<cmd>FzfLua lsp_definitions<cr>", { desc = "转到定义" })
+map("n", "gd", "<cmd>FzfLua lsp_definitions<cr>", { desc = "转到定义" })
 map("n", "gr", "<cmd>FzfLua lsp_references<cr>", { desc = "查找引用" })
 map("n", "gi", "<cmd>FzfLua lsp_implementations<cr>", { desc = "查找实现" })
 map("n", "<leader>ca", "<cmd>FzfLua lsp_code_actions<cr>", { desc = "代码操作" })
@@ -59,10 +56,20 @@ vim.keymap.set("n", "-", "<CMD>Oil --float<CR>", { desc = "打开所在目录" }
 
 -- ---------- 插件 Noice/Notify ---------- ---
 -- 查看最近的消息历史 (通过 Noice)
+vim.keymap.set("n", "<leader>fm", function()
+  require("fzf-lua").messages({
+    preview_opts = "right:50%:wrap",
+  })
+end, { desc = "使用 fzf 大段检索历史消息" })
 vim.keymap.set("n", "<leader>na", "<cmd>Noice fzf<CR>", { desc = "fzf 搜索所有通知" })
 vim.keymap.set("n", "<leader>nm", "<cmd>Noice split<CR>", { desc = "在大窗口查看完整报错" })
 -- 消除所有当前的通知/弹窗
-vim.keymap.set("n", "<leader>nd", function() require("notify").dismiss({ silent = true, pending = true }) end, { desc = "清除所有通知弹窗" })
+vim.keymap.set("n", "<leader>nc", function()
+    vim.cmd("messages clear")
+    vim.cmd("Noice clear")
+end
+, { desc = "清空所有通知历史" })
+-- vim.keymap.set("n", "<leader>nd", function() require("notify").dismiss({ silent = true, pending = true }) end, { desc = "清除所有通知弹窗" })
 
 -- ---------- Project Mnagement ---------- ---
 map("n", "<leader>pa", 

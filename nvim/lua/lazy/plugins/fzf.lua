@@ -67,7 +67,7 @@ return {
                 multiprocess = true,
                 actions = {
                     ["default"] = open_and_root,
-                }
+                },
             },
             previewers = {
                 builtin

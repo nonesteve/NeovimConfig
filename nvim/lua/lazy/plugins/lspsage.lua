@@ -46,7 +46,7 @@ return {
         { "<leader>ca", "<cmd>Lspsaga code_action<CR>", desc = "代码修复建议" },
 
         -- 4. 查找定义/引用 (比原生更美的 UI)
-        { "gd", "<cmd>Lspsaga finder<CR>", desc = "查看定义/引用列表" },
+        { "gd", "<cmd>Lspsaga finder def+ref+imp+tyd<CR>", desc = "show the definition/reference/implementation/type definition list" },
 
         -- 5. 符号大纲 (替代原本简陋的 tagbar)
         { "<leader>co", "<cmd>Lspsaga outline<CR>", desc = "查看代码结构" },

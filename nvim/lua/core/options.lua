@@ -24,7 +24,7 @@ if vim.g.neovide then
     vim.o.guifont = "CaskaydiaMono Nerd Font Mono:h12"
 
     -- 窗口透明度（配合毛玻璃效果，看代码更有层次感）
-    vim.g.neovide_opacity = 0.8
+    vim.g.neovide_opacity = 0.9
     -- 模糊效果 (仅限 Windows/macOS)
     vim.g.neovide_window_blurred = true
 
@@ -99,6 +99,8 @@ vim.api.nvim_create_autocmd("VimLeavePre", {
         vim.cmd("wshada!")
     end,
 })
+
+vim.opt.formatoptions:append({ "r", "o" })
 
 
 -- 恢复命令
