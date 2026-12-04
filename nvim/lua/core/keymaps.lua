@@ -32,16 +32,16 @@ map("n", "<leader>wh", "<C-w>s", { desc = "横向分屏" })
 map("n", "<leader>wc", "<C-w>c", { desc = "关闭当前窗口" })
 
 -- ---------- 插件 LSP-CONFGI ---------- ---
-map("n", "gd", "<cmd>FzfLua lsp_definitions<cr>", { desc = "转到定义" })
-map("n", "gr", "<cmd>FzfLua lsp_references<cr>", { desc = "查找引用" })
-map("n", "gi", "<cmd>FzfLua lsp_implementations<cr>", { desc = "查找实现" })
-map("n", "<leader>ca", "<cmd>FzfLua lsp_code_actions<cr>", { desc = "代码操作" })
-map("n", "<leader>ds", "<cmd>FzfLua lsp_document_symbols<cr>", { desc = "文档符号" })
-map("n", "<leader>da", "<cmd>FzfLua lsp_document_diagnostics<cr>", { desc = "文档诊断" })
+-- map("n", "gd", "<cmd>FzfLua lsp_definitions<cr>", { desc = "转到定义" })
+-- map("n", "gr", "<cmd>FzfLua lsp_references<cr>", { desc = "查找引用" })
+-- map("n", "gi", "<cmd>FzfLua lsp_implementations<cr>", { desc = "查找实现" })
+-- map("n", "<leader>ca", "<cmd>FzfLua lsp_code_actions<cr>", { desc = "代码操作" })
+-- map("n", "<leader>ds", "<cmd>FzfLua lsp_document_symbols<cr>", { desc = "文档符号" })
+-- map("n", "<leader>da", "<cmd>FzfLua lsp_document_diagnostics<cr>", { desc = "文档诊断" })
 
 -- map("n", "K", vim.lsp.buf.hover, { desc = "悬浮文档" })
-map("n", "gD", vim.lsp.buf.declaration, { desc = "跳转声明" })
-map({ "n", "v" }, "<M-L>", function() vim.lsp.buf.format { async = true } end, { desc = "格式化代码" })
+-- map("n", "gD", vim.lsp.buf.declaration, { desc = "跳转声明" })
+map({ "n", "v" }, "<M-L>", function() vim.cmd("normal! magggqG`a") end, { desc = "格式化代码" })
 
 -- ---------- 插件 INC-RENAME ---------- ---
 map("n", "<leader>rn", function()
@@ -65,10 +65,12 @@ vim.keymap.set("n", "<leader>na", "<cmd>Noice fzf<CR>", { desc = "fzf 搜索所�
 vim.keymap.set("n", "<leader>nm", "<cmd>Noice split<CR>", { desc = "在大窗口查看完整报错" })
 -- 消除所有当前的通知/弹窗
 vim.keymap.set("n", "<leader>nc", function()
+    vim.cmd("Noice dismiss")
     vim.cmd("messages clear")
-    vim.cmd("Noice clear")
-end
-, { desc = "清空所有通知历史" })
+    local manager = require("noice.message.manager")
+    manager._messages = {}
+    manager._history = {}
+end, { desc = "清空所有通知历史" })
 -- vim.keymap.set("n", "<leader>nd", function() require("notify").dismiss({ silent = true, pending = true }) end, { desc = "清除所有通知弹窗" })
 
 -- ---------- Project Mnagement ---------- ---
@@ -113,10 +115,10 @@ map("n", "<C-Tab>", function() require("util.buffer").switch() end, { desc = "�
 
 -- ---------- 插件 FLASH ---------- ---
 -- s: 基础跳转，按下后输入字符，屏幕出现标签
-map({ "n", "x", "o" }, "s", function() require("flash").jump() end, { desc = "Flash 跳转" })
--- S: Treesitter 模式，一键选中函数、判断块、循环体
-map({ "n", "x", "o" }, "S", function() require("flash").treesitter() end, { desc = "Flash 节点选择" })
--- r: 远程操作（非常高级），比如 yank 一个远处的单词而不需要跳过去再跳回来
-map("o", "r", function() require("flash").remote() end, { desc = "远程操作" })
--- R: 搜索跳转，对当前的搜索结果进行快速标签化
-map({ "o", "x" }, "R", function() require("flash").treesitter_search() end, { desc = "搜索跳转" })
+-- map({ "n", "x", "o" }, "s", function() require("flash").jump() end, { desc = "Flash 跳转" })
+-- -- S: Treesitter 模式，一键选中函数、判断块、循环体
+-- map({ "n", "x", "o" }, "S", function() require("flash").treesitter() end, { desc = "Flash 节点选择" })
+-- -- r: 远程操作（非常高级），比如 yank 一个远处的单词而不需要跳过去再跳回来
+-- map("o", "r", function() require("flash").remote() end, { desc = "远程操作" })
+-- -- R: 搜索跳转，对当前的搜索结果进行快速标签化
+-- map({ "o", "x" }, "R", function() require("flash").treesitter_search() end, { desc = "搜索跳转" })

@@ -13,34 +13,142 @@ local state = {
     last_buffer = nil,
     is_processing = false,
     is_sorted = true,
+    previous_win = nil,
+}
+
+local is_windows = vim.fn.has("win32") == 1
+local is_wsl = vim.fn.has("wsl") == 1
+local is_linux = (vim.fn.has("unix") == 1) and not is_wsl and (vim.fn.has("mac") == 0)
+
+local M_input = {
+    VK = {
+        CTRL = { win = 0x11, x11 = { 37, 105 }, evdev = { 29, 97 } },
+        d    = { win = 0x44, x11 = { 40 }, evdev = { 32 } },
+        TAB  = { win = 0x09, x11 = { 23 }, evdev = { 15 } },
+    },
+    user32 = nil,
+    x11 = nil,
+    x11_dpy = nil,
+    bg_job = nil,
+    key_pressed = false,
 }
 
 local ffi = require("ffi")
 
-if not pcall(function() return ffi.C.GetAsyncKeyState end) then
-    ffi.cdef[[
-        short GetAsyncKeyState(int vKey);
-    ]]
+if is_windows then
+    if not pcall(function() return ffi.C.GetAsyncKeyState end) then
+        ffi.cdef [[
+            short GetAsyncKeyState(int vKey);
+        ]]
+    end
+    local ok, lib = pcall(ffi.load, "user32")
+    if ok then
+        M_input.user32 = lib
+    end
+elseif is_linux and vim.env.DISPLAY then
+    if not pcall(function() return ffi.C.XOpenDisplay end) then
+        ffi.cdef [[
+            typedef struct _XDisplay Display;
+            Display *XOpenDisplay(const char *display_name);
+            int XQueryKeymap(Display *display, char keys_return[32]);
+        ]]
+    end
+    local ok, lib = pcall(ffi.load, "X11")
+    if ok then
+        local dpy = lib.XOpenDisplay(nil)
+        if dpy ~= nil then
+            M_input.x11 = lib
+            M_input.x11_dpy = dpy
+        end
+    end
 end
 
-local M_input = {
-    VK = {
-        CTRL = 0x11,
-        d = 0x44,
-        TAB = 0x09
-    },
-    user32 = ffi.load("user32")
-}
+function M_input.start(initial_key)
+    M_input.stop()
+    M_input.key_pressed = true
+    if not initial_key then return end
+
+    if is_wsl then
+        local exe_path = "/mnt/d/Code/Tools/fd/keycheck.exe"
+        local cmd
+        if vim.fn.executable(exe_path) == 1 then
+            cmd = { exe_path, tostring(initial_key.win) }
+        else
+            local ps = string.format([[
+                Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class K { [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey); }'
+                while (([K]::GetAsyncKeyState(%d) -band 0x8000) -ne 0) { Start-Sleep -Milliseconds 10 }
+            ]], initial_key.win)
+            cmd = { "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps }
+        end
+
+        M_input.bg_job = vim.fn.jobstart(cmd, {
+            on_exit = function()
+                M_input.key_pressed = false
+            end
+        })
+    elseif is_linux and not M_input.x11_dpy then
+        local py = string.format([[
+import glob, struct, select
+codes = set(%s)
+fds = []
+for p in glob.glob('/dev/input/event*'):
+    try: fds.append(open(p, 'rb', buffering=0))
+    except: pass
+while fds:
+    r, _, _ = select.select(fds, [], [])
+    for f in r:
+        data = f.read(24)
+        if len(data) == 24:
+            _, _, ev_type, code, val = struct.unpack('llHHI', data)
+            if ev_type == 1 and code in codes and val == 0:
+                exit(0)
+]], "{" .. table.concat(initial_key.evdev, ",") .. "}")
+        M_input.bg_job = vim.fn.jobstart({ "python3", "-c", py }, {
+            on_exit = function()
+                M_input.key_pressed = false
+            end
+        })
+    end
+end
+
+function M_input.is_key_pressed(key)
+    if not key then return false end
+
+    if is_windows and M_input.user32 then
+        return bit.band(M_input.user32.GetAsyncKeyState(key.win), 0x8000) ~= 0
+    end
+
+    if is_linux and M_input.x11_dpy and key.x11 then
+        local keys = ffi.new("char[32]")
+        M_input.x11.XQueryKeymap(M_input.x11_dpy, keys)
+        for _, kc in ipairs(key.x11) do
+            local byte_idx = math.floor(kc / 8)
+            local bit_mask = bit.lshift(1, kc % 8)
+            if bit.band(keys[byte_idx], bit_mask) ~= 0 then
+                return true
+            end
+        end
+        return false
+    end
+
+    return M_input.key_pressed
+end
+
+function M_input.stop()
+    if M_input.bg_job then
+        pcall(vim.fn.jobstop, M_input.bg_job)
+        M_input.bg_job = nil
+    end
+    M_input.key_pressed = false
+end
 
 local CTRL_TAB = vim.api.nvim_replace_termcodes("<C-Tab>", true, true, true)
 local CTRL_d = vim.api.nvim_replace_termcodes("<C-d>", true, true, true)
 local CTRL_SHIFT_TAB = vim.api.nvim_replace_termcodes("<C-S-Tab>", true, true, true)
+local ENTER = vim.api.nvim_replace_termcodes("<CR>", true, true, true)
+local ESC = vim.api.nvim_replace_termcodes("<Esc>", true, true, true)
 
-local last_frame_state = {}
-
-function M_input.is_key_pressed(vKey)
-    return bit.band(M_input.user32.GetAsyncKeyState(vKey), 0x8000) ~= 0
-end
+local original_guicursor = nil
 
 local function dump(t, indent)
     indent = indent or 0
@@ -65,7 +173,7 @@ local function log(msg, level)
     end
 end
 
-function open_window()
+local function open_window()
     local max_name_len = 0
     for _, item in ipairs(state.items) do
         max_name_len = math.max(max_name_len, #item.name)
@@ -75,7 +183,6 @@ function open_window()
 
     state.previous_win = vim.api.nvim_get_current_win()
 
-    -- 居中开启窗口
     state.win = vim.api.nvim_open_win(state.buf, true, {
         relative = "editor",
         width = width,
@@ -84,11 +191,11 @@ function open_window()
         col = (vim.o.columns - width) / 2,
         style = "minimal",
         border = "rounded",
-        title = " 󰕰 Buffers ",
+        title = "    Buffers ",
         title_pos = "center",
     })
 
-    vim.wo[state.win].winhighlight = "Normal:NormalFloat,FloatBorder:FloatBorder" -- 统一使用浮动窗口的高亮，保持风格一致
+    vim.wo[state.win].winhighlight = "Normal:NormalFloat,FloatBorder:FloatBorder"
     vim.wo[state.win].winblend = 15
     vim.wo[state.win].cursorline = false
 
@@ -104,7 +211,6 @@ function open_window()
             end
         end,
     })
-
 end
 
 local function hide_window()
@@ -120,13 +226,13 @@ local function hide_window()
     if state.previous_win and vim.api.nvim_win_is_valid(state.previous_win) then
         vim.api.nvim_set_current_win(state.previous_win)
     end
-    
+
     state.is_active = false
 end
 
 local function get_file_info(filename)
     local icons_obj = _G.MiniIcons
-    
+
     if not icons_obj then
         pcall(require, "mini.icons")
         icons_obj = _G.MiniIcons
@@ -139,7 +245,7 @@ local function get_file_info(filename)
         end
     end
 
-    return "󰈚", "MiniIconsAzure" 
+    return "  ", "MiniIconsAzure"
 end
 
 local function check_buf_valid(items)
@@ -160,7 +266,7 @@ local function render_list()
         local is_selected = (i == state.current_idx)
         local icon, icon_hl = get_file_info(item.name)
 
-        local prefix = is_selected and "▎ ➜ " or "    " 
+        local prefix = is_selected and "▎ ➜ " or "    "
         local line_text = string.format("%s %s  %s ", prefix, icon, item.name)
         table.insert(lines, line_text)
 
@@ -193,16 +299,15 @@ local function confirm_and_jump()
         hide_window()
 
         if vim.api.nvim_buf_is_valid(target_buf) then
-            vim.api.nvim_set_current_win(main_wind) -- 确保焦点回到主窗口
+            vim.api.nvim_set_current_win(main_wind)
             vim.api.nvim_set_current_buf(target_buf)
         end
     end
-
 end
 
 local function delete_current_item()
     if #state.items == 0 then return end
-    
+
     local target = state.items[state.current_idx]
 
     if vim.api.nvim_get_option_value("modified", { buf = target.bufnr }) then
@@ -211,7 +316,7 @@ local function delete_current_item()
     end
 
     local ok, err = pcall(vim.api.nvim_buf_delete, target.bufnr, { force = false })
-    
+
     if not ok then
         log("Delete failed: " .. tostring(err), "WARN")
         return
@@ -223,7 +328,7 @@ local function delete_current_item()
         hide_window()
         return
     end
-    
+
     if state.current_idx > #state.items then
         state.current_idx = #state.items
     end
@@ -238,20 +343,16 @@ local function switch_select_buffer(is_forward)
     else
         state.current_idx = (state.current_idx - 1 == 0) and #state.items or state.current_idx - 1
     end
-
     render_list()
 end
-
 local function sort_buffers_by_last_used(bufs)
     local current_buf = vim.api.nvim_get_current_buf()
     table.sort(bufs, function(a, b)
         if a.bufnr == b.bufnr then return false end
         if a.bufnr == current_buf then return true end
         if b.bufnr == current_buf then return false end
-
         local time_a = a.lastused or 0
         local time_b = b.lastused or 0
-        
         if time_a ~= time_b then
             return time_a > time_b
         else
@@ -259,67 +360,56 @@ local function sort_buffers_by_last_used(bufs)
         end
     end)
 end
-
 local function refresh_buffers()
     state.items = {}
     local bufs = vim.fn.getbufinfo({ buflisted = 1 })
-
     sort_buffers_by_last_used(bufs)
-
     for _, b in ipairs(bufs) do
         if vim.api.nvim_buf_is_valid(b.bufnr) and vim.bo[b.bufnr].buflisted then
-
             local raw_path = b.name ~= "" and vim.fn.fnamemodify(b.name, ":.") or ""
-            local name = raw_path ~= "" and raw_path:match("([^/\\]+)/?$") or "[No Name]"
-            
+            local name = b.name ~= "" and vim.fn.fnamemodify(b.name, ":t") or "[No Name]"
+
             table.insert(state.items, {
                 bufnr = b.bufnr,
                 name = name,
                 path = raw_path,
             })
-
-            if #state.items >= 8 then break end
+            if #state.items >= 20 then break end
         end
     end
-
     if #state.items == 0 then
         vim.notify("No listed buffers", vim.log.levels.INFO)
         return false
     end
-
     if #state.items > 1 then
         state.current_idx = 2
     end
-
     return true
 end
-
 local function start_key_monitor()
     state.is_active = true
-
-    if state.is_dirty then 
+    if state.is_dirty then
         state.is_dirty = false
         refresh_buffers()
     end
-
-    -- if state.is_sorted == false then
-    --     state.is_sorted = true
-    --     sort_buffers_by_last_used(state.items)
-    -- end
-
+    if #state.items == 0 then
+        state.is_active = false
+        return
+    end
     if #state.items > 1 then
         state.current_idx = 2
+    else
+        state.current_idx = 1
     end
     open_window()
     render_list()
-
+    M_input.start(M_input.VK.CTRL)
     vim.schedule(function()
         while state.is_active do
             if not M_input.is_key_pressed(M_input.VK.CTRL) then
                 confirm_and_jump()
                 break
             end
-
             local ok, char = pcall(vim.fn.getcharstr, 0)
             if ok and char ~= "" and char ~= "\0" then
                 if char == CTRL_TAB then
@@ -328,15 +418,20 @@ local function start_key_monitor()
                     delete_current_item()
                 elseif char == CTRL_SHIFT_TAB then
                     switch_select_buffer(false)
+                elseif char == ENTER then
+                    confirm_and_jump()
+                    break
+                elseif char == ESC or char:match("^\x1b%[27") or char == "q" then
+                    hide_window()
+                    break
                 end
             end
-
             vim.cmd("sleep 10m")
             vim.cmd("redraw")
         end
+        M_input.stop()
     end)
 end
-
 local function buffer_setup()
     if not state.buf or not vim.api.nvim_buf_is_valid(state.buf) then
         state.buf = vim.api.nvim_create_buf(false, true)
@@ -345,7 +440,6 @@ local function buffer_setup()
         vim.bo[state.buf].swapfile = false
     end
 end
-
 function M.setup()
     local group = vim.api.nvim_create_augroup("BufferManager", { clear = true })
     vim.api.nvim_create_autocmd({ "BufAdd", "BufEnter" }, {
@@ -354,21 +448,13 @@ function M.setup()
             state.is_dirty = true
         end,
     })
-    -- vim.api.nvim_create_autocmd("BufEnter", {
-    --     group = group,
-    --     callback = function(args)
-    --         state.is_sorted = false
-    --     end,
-    -- })
-
     buffer_setup()
-
     state.initialized = true
     state.is_dirty = true
 end
 
 function M.switch()
-    if not state.initialized then 
+    if not state.initialized then
         M.setup()
     end
     start_key_monitor()

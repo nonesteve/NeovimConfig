@@ -15,8 +15,7 @@ return {
                 sync_on_ui_close = true,
             },
         })
-
-        -- 核心快捷键
+        
         -- <leader>a: 将当前文件标记（固定）到 Harpoon
         vim.keymap.set("n", "<C-a>", function()
         local harpoon = require("harpoon")

@@ -1,9 +1,12 @@
 local opt = vim.opt
 vim.g.mapleader = " "
 
-vim.o.shell = "cmd.exe"
-vim.o.background = "dark"
+if vim.fn.has("win32") == 1 or vim.fn.has("win64") == 1 then
+    vim.opt.shell = "cmd.exe"
+    vim.opt.shell = "/bin/bash"
+end
 
+vim.o.background = "dark"
 vim.opt.clipboard = "unnamedplus"
 
 -- neovide configuration --
@@ -45,8 +48,17 @@ if vim.g.neovide then
         end
     end, { noremap = true, silent = true })
 
-end
+    vim.keymap.set("n", "<leader>nw", function()
+        if vim.fn.has("mac") == 1 then
+            vim.fn.jobstart({ "open", "-n", "-a", "Neovide" }, { detach = true })
+        elseif vim.fn.has("win32") == 1 then
+            vim.fn.jobstart({ "cmd.exe", "/c", "start", "neovide" }, { detach = true })
+        else
+            vim.fn.jobstart({ "neovide" }, { detach = true })
+        end
+    end, { desc = "Open new Neovide window" })
 
+end
 
 -- 全局状态栏
 vim.opt.laststatus = 3
@@ -102,6 +114,29 @@ vim.api.nvim_create_autocmd("VimLeavePre", {
 
 vim.opt.formatoptions:append({ "r", "o" })
 
+
+local os = vim.uv.os_uname().sysname:lower()
+if os == "windows_nt" then
+
+elseif os == "linux" then
+    local function fast_no_paste(reg)
+      return function(lines)
+        -- Do nothing! We use terminal shortcut Ctrl+Shift+V to paste into Neovim instead
+      end
+    end
+
+    vim.g.clipboard = {
+      name = "OSC52-WSL",
+      copy = {
+        ["+"] = require("vim.ui.clipboard.osc52").copy("+"),
+        ["*"] = require("vim.ui.clipboard.osc52").copy("*"),
+      },
+      paste = {
+        ["+"] = fast_no_paste("+"),
+        ["*"] = fast_no_paste("*"),
+      },
+    }
+end
 
 -- 恢复命令
 -- vim.api.nvim_create_user_command("Resume", function()
