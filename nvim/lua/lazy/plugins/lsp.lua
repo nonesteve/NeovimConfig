@@ -1,15 +1,47 @@
 local jobs = math.max(1, math.floor(vim.uv.available_parallelism() * 0.75))
+local is_win = vim.fn.has("win32") == 1
+local is_mac = vim.fn.has("mac") == 1
+
+local function get_clangd_query_driver()
+    if is_win then
+        -- Windows 下优先匹配本地工具链，可按需添加 arm-none-eabi-gcc*.exe 等
+        return "--query-driver=D:/Code/Tools/llvm/bin/clang*.exe"
+    elseif is_mac then
+        return "--query-driver=/usr/bin/clang*,/opt/homebrew/bin/*gcc*,/opt/homebrew/bin/*clang*"
+    else
+        -- Linux 常见系统编译器与交叉编译器路径
+        return "--query-driver=/usr/bin/clang*,/usr/bin/gcc*,/usr/bin/g++*,/usr/bin/arm-none-eabi-*"
+    end
+end
 
 return {
+    {
+        "mason-org/mason.nvim",
+        version = "v2.2.1",
+        cmd = "Mason",
+        opts = {
+            ui = {
+                icons = {
+                    package_installed = "✓",
+                    package_pending = "➜",
+                    package_uninstalled = "✗",
+                },
+            },
+        },
+    },
     {
         "neovim/nvim-lspconfig",
         version = "v2.8.0",
         event = { "BufReadPre", "BufNewFile" },
+        dependencies = {
+            "mason-org/mason.nvim",
+            { "mason-org/mason-lspconfig.nvim", version = "v2.1.0" },
+            "saghen/blink.cmp",
+        },
         opts = {
             servers = {
                 lua_ls = {},
                 clangd = {
-                    mason = false,
                     cmd = {
                         "clangd",
                         "--background-index",
@@ -19,22 +51,20 @@ return {
                         "--header-insertion=never",
                         "--completion-style=detailed",
                         "--function-arg-placeholders=0",
-                        "--query-driver=D:/Code/Tools/llvm/bin/clang*.exe",
+                        get_clangd_query_driver(),
                     },
-                    -- on_attach = function(client, _)
-                    --     client.server_capabilities.semanticTokensProvider = nil
-                    -- end,
                 },
                 neocmake = {},
                 marksman = {},
             },
         },
         config = function(_, opts)
-            -- avoid the lsp server name is different from bin.
+            -- 此时 dependencies 已确保 mason.nvim 初始化完毕，mason/bin 已在 PATH 中
             local server_to_bin = {
                 lua_ls = "lua-language-server",
+                neocmake = "neocmakelsp",
             }
-            -- check lsp exist, avoid duplicate download
+
             local ensure_servers = {}
             for server, server_opts in pairs(opts.servers) do
                 if server_opts.bin_path and vim.fn.executable(server_opts.bin_path) == 1 then
@@ -60,35 +90,13 @@ return {
                 ensure_installed = ensure_servers,
                 automatic_enable = false,
             })
-            local capabilities = require('blink.cmp').get_lsp_capabilities()
 
+            local capabilities = require("blink.cmp").get_lsp_capabilities()
             for server, server_opts in pairs(opts.servers) do
                 server_opts.capabilities = capabilities
-                
                 vim.lsp.config(server, server_opts)
                 vim.lsp.enable(server)
             end
-        end
+        end,
     },
-    {
-        "mason-org/mason.nvim",
-        version = "v2.2.1",
-        event = "VeryLazy",
-        opts = {
-            ui = {
-                icons = {
-                    package_installed = "✓",
-                    package_pending = "➜",
-                    package_uninstalled = "✗"
-                }
-            }
-        }
-    },
-    {
-        "mason-org/mason-lspconfig.nvim",
-        version = "v2.1.0",
-        event = "VeryLazy",
-        opts = {},
-    },
-
 }

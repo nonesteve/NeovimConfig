@@ -115,10 +115,12 @@ vim.api.nvim_create_autocmd("VimLeavePre", {
 vim.opt.formatoptions:append({ "r", "o" })
 
 
-local os = vim.uv.os_uname().sysname:lower()
+local uname = vim.uv.os_uname()
+local os = uname.sysname:lower()
+local is_wsl = vim.env.WSL_DISTRO_NAME ~= nil or uname.release:lower():find("microsoft") ~= nil
 if os == "windows_nt" then
 
-elseif os == "linux" then
+elseif is_wsl then
     local function fast_no_paste(reg)
       return function(lines)
         -- Do nothing! We use terminal shortcut Ctrl+Shift+V to paste into Neovim instead
@@ -136,6 +138,8 @@ elseif os == "linux" then
         ["*"] = fast_no_paste("*"),
       },
     }
+elseif os == "linux" then
+
 end
 
 -- 恢复命令

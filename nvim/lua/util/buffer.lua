@@ -1,18 +1,16 @@
 local M = {}
 
+local ns_id = vim.api.nvim_create_namespace("BufferSwitcher")
+
 local state = {
     win = nil,
     buf = nil,
     items = {},
     current_idx = 1,
     is_active = false,
-    last_ctrl_hit = 0,
     timer = nil,
     is_dirty = false,
     initialized = false,
-    last_buffer = nil,
-    is_processing = false,
-    is_sorted = true,
     previous_win = nil,
 }
 
@@ -22,15 +20,19 @@ local is_linux = (vim.fn.has("unix") == 1) and not is_wsl and (vim.fn.has("mac")
 
 local M_input = {
     VK = {
-        CTRL = { win = 0x11, x11 = { 37, 105 }, evdev = { 29, 97 } },
-        d    = { win = 0x44, x11 = { 40 }, evdev = { 32 } },
-        TAB  = { win = 0x09, x11 = { 23 }, evdev = { 15 } },
+        CTRL  = { win = 0x11, x11 = { 37, 105 }, evdev = { 29, 97 } },
+        SHIFT = { win = 0x10, x11 = { 50, 62 },  evdev = { 42, 54 } },
+        d     = { win = 0x44, x11 = { 40 },      evdev = { 32 } },
+        TAB   = { win = 0x09, x11 = { 23 },      evdev = { 15 } },
     },
     user32 = nil,
     x11 = nil,
     x11_dpy = nil,
     bg_job = nil,
+    daemon_job = nil,
     key_pressed = false,
+    ctrl_held = false,
+    shift_held = false,
 }
 
 local ffi = require("ffi")
@@ -45,11 +47,12 @@ if is_windows then
     if ok then
         M_input.user32 = lib
     end
-elseif is_linux and vim.env.DISPLAY then
+elseif is_linux and vim.env.DISPLAY and not vim.env.WAYLAND_DISPLAY and vim.env.XDG_SESSION_TYPE ~= "wayland" then
     if not pcall(function() return ffi.C.XOpenDisplay end) then
         ffi.cdef [[
             typedef struct _XDisplay Display;
             Display *XOpenDisplay(const char *display_name);
+            int XCloseDisplay(Display *display);
             int XQueryKeymap(Display *display, char keys_return[32]);
         ]]
     end
@@ -61,6 +64,70 @@ elseif is_linux and vim.env.DISPLAY then
             M_input.x11_dpy = dpy
         end
     end
+end
+
+function M_input.start_daemon()
+    if not is_linux or M_input.x11_dpy or M_input.daemon_job then return end
+
+    local py = [[
+import glob, struct, select, sys, signal
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+
+ctrl_codes = {29, 97}
+shift_codes = {42, 54}
+fds = []
+for p in glob.glob('/dev/input/event*'):
+    try: fds.append(open(p, 'rb', buffering=0))
+    except: pass
+
+ctrl_held = set()
+shift_held = set()
+last_state = None
+
+while fds:
+    r, _, _ = select.select(fds, [], [])
+    for f in r:
+        try:
+            data = f.read(24)
+        except:
+            continue
+        if len(data) == 24:
+            _, _, ev_type, code, val = struct.unpack('@llHHi', data)
+            if ev_type == 1:
+                if code in ctrl_codes:
+                    if val in (1, 2): ctrl_held.add(code)
+                    elif val == 0: ctrl_held.discard(code)
+                elif code in shift_codes:
+                    if val in (1, 2): shift_held.add(code)
+                    elif val == 0: shift_held.discard(code)
+                cur = ('1' if ctrl_held else '0') + ('1' if shift_held else '0')
+                if cur != last_state:
+                    last_state = cur
+                    try:
+                        sys.stdout.write(cur + '\n')
+                        sys.stdout.flush()
+                    except BrokenPipeError:
+                        sys.exit(0)
+]]
+    M_input.daemon_job = vim.fn.jobstart({ "python3", "-c", py }, {
+        detach = true,
+        stdout_buffered = false,
+        on_stdout = function(_, data)
+            for _, raw in ipairs(data) do
+                local line = raw:gsub("%s+", "")
+                if #line == 2 then
+                    M_input.ctrl_held = (line:sub(1, 1) == "1")
+                    M_input.shift_held = (line:sub(2, 2) == "1")
+                end
+            end
+        end,
+        on_exit = function()
+            M_input.daemon_job = nil
+            M_input.ctrl_held = false
+            M_input.shift_held = false
+        end,
+    })
 end
 
 function M_input.start(initial_key)
@@ -82,32 +149,13 @@ function M_input.start(initial_key)
         end
 
         M_input.bg_job = vim.fn.jobstart(cmd, {
+            detach = true,
             on_exit = function()
                 M_input.key_pressed = false
-            end
+            end,
         })
     elseif is_linux and not M_input.x11_dpy then
-        local py = string.format([[
-import glob, struct, select
-codes = set(%s)
-fds = []
-for p in glob.glob('/dev/input/event*'):
-    try: fds.append(open(p, 'rb', buffering=0))
-    except: pass
-while fds:
-    r, _, _ = select.select(fds, [], [])
-    for f in r:
-        data = f.read(24)
-        if len(data) == 24:
-            _, _, ev_type, code, val = struct.unpack('llHHI', data)
-            if ev_type == 1 and code in codes and val == 0:
-                exit(0)
-]], "{" .. table.concat(initial_key.evdev, ",") .. "}")
-        M_input.bg_job = vim.fn.jobstart({ "python3", "-c", py }, {
-            on_exit = function()
-                M_input.key_pressed = false
-            end
-        })
+        M_input.start_daemon()
     end
 end
 
@@ -131,6 +179,14 @@ function M_input.is_key_pressed(key)
         return false
     end
 
+    if is_linux and not M_input.x11_dpy then
+        if key == M_input.VK.CTRL then
+            return M_input.ctrl_held
+        elseif key == M_input.VK.SHIFT then
+            return M_input.shift_held
+        end
+    end
+
     return M_input.key_pressed
 end
 
@@ -142,6 +198,8 @@ function M_input.stop()
     M_input.key_pressed = false
 end
 
+local TAB = vim.api.nvim_replace_termcodes("<Tab>", true, true, true)
+local SHIFT_TAB = vim.api.nvim_replace_termcodes("<S-Tab>", true, true, true)
 local CTRL_TAB = vim.api.nvim_replace_termcodes("<C-Tab>", true, true, true)
 local CTRL_d = vim.api.nvim_replace_termcodes("<C-d>", true, true, true)
 local CTRL_SHIFT_TAB = vim.api.nvim_replace_termcodes("<C-S-Tab>", true, true, true)
@@ -150,26 +208,22 @@ local ESC = vim.api.nvim_replace_termcodes("<Esc>", true, true, true)
 
 local original_guicursor = nil
 
-local function dump(t, indent)
-    indent = indent or 0
-    for k, v in pairs(t) do
-        local formatting = string.rep("  ", indent) .. k .. ": "
-        if type(v) == "table" then
-            print(formatting)
-            dump(v, indent + 1)
-        else
-            print(formatting .. tostring(v))
-        end
-    end
-    print("----------------------------------------")
-end
-
 local function log(msg, level)
-    local timestamp = os.date("%H:%M:%S")
-    local prefix = "[BufferSwitcher " .. timestamp .. "] "
-    print(prefix .. msg)
+    local prefix = "[BufferSwitcher " .. os.date("%H:%M:%S") .. "] "
     if level == "ERROR" then
         vim.notify(prefix .. msg, vim.log.levels.ERROR)
+    elseif level == "WARN" then
+        vim.notify(prefix .. msg, vim.log.levels.WARN)
+    end
+end
+
+local function stop_timer()
+    if state.timer then
+        if not state.timer:is_closing() then
+            state.timer:stop()
+            state.timer:close()
+        end
+        state.timer = nil
     end
 end
 
@@ -178,8 +232,13 @@ local function open_window()
     for _, item in ipairs(state.items) do
         max_name_len = math.max(max_name_len, #item.name)
     end
-    local width = math.max(30, max_name_len + 15)
-    local height = #state.items
+
+    local max_w = math.max(20, vim.o.columns - 4)
+    local max_h = math.max(1, vim.o.lines - 4)
+    local width = math.min(max_w, math.max(30, max_name_len + 15))
+    local height = math.min(max_h, #state.items)
+    local row = math.max(1, math.floor((vim.o.lines - height) / 2 - 2))
+    local col = math.max(0, math.floor((vim.o.columns - width) / 2))
 
     state.previous_win = vim.api.nvim_get_current_win()
 
@@ -187,8 +246,8 @@ local function open_window()
         relative = "editor",
         width = width,
         height = height,
-        row = (vim.o.lines - height) / 2 - 2,
-        col = (vim.o.columns - width) / 2,
+        row = row,
+        col = col,
         style = "minimal",
         border = "rounded",
         title = "    Buffers ",
@@ -214,13 +273,12 @@ local function open_window()
 end
 
 local function hide_window()
+    stop_timer()
+    M_input.stop()
+
     if state.win and vim.api.nvim_win_is_valid(state.win) then
         vim.api.nvim_win_close(state.win, true)
         state.win = nil
-    end
-
-    if state.timer then
-        state.timer:stop()
     end
 
     if state.previous_win and vim.api.nvim_win_is_valid(state.previous_win) then
@@ -232,7 +290,6 @@ end
 
 local function get_file_info(filename)
     local icons_obj = _G.MiniIcons
-
     if not icons_obj then
         pcall(require, "mini.icons")
         icons_obj = _G.MiniIcons
@@ -246,14 +303,6 @@ local function get_file_info(filename)
     end
 
     return "  ", "MiniIconsAzure"
-end
-
-local function check_buf_valid(items)
-    for i, item in ipairs(items) do
-        if not vim.api.nvim_buf_is_valid(item.bufnr) then
-            table.remove(items, i)
-        end
-    end
 end
 
 local function render_list()
@@ -271,9 +320,9 @@ local function render_list()
         table.insert(lines, line_text)
 
         local line_idx = i - 1
-
         local prefix_byte_len = #prefix
         local icon_byte_len = #icon
+
         if icon_hl then
             table.insert(highlights, { line_idx, icon_hl, prefix_byte_len + 1, prefix_byte_len + 1 + icon_byte_len })
         end
@@ -285,20 +334,22 @@ local function render_list()
     end
 
     vim.api.nvim_buf_set_lines(state.buf, 0, -1, false, lines)
-
-    vim.api.nvim_buf_clear_namespace(state.buf, -1, 0, -1)
+    vim.api.nvim_buf_clear_namespace(state.buf, ns_id, 0, -1)
     for _, hl in ipairs(highlights) do
-        vim.api.nvim_buf_add_highlight(state.buf, -1, hl[2], hl[1], hl[3], hl[4])
+        vim.api.nvim_buf_add_highlight(state.buf, ns_id, hl[2], hl[1], hl[3], hl[4])
     end
+
+    vim.cmd("redraw")
 end
 
 local function confirm_and_jump()
     if state.win and vim.api.nvim_win_is_valid(state.win) then
-        local target_buf = state.items[state.current_idx].bufnr
+        local target_item = state.items[state.current_idx]
+        local target_buf = target_item and target_item.bufnr
         local main_wind = state.previous_win or vim.api.nvim_get_current_win()
         hide_window()
 
-        if vim.api.nvim_buf_is_valid(target_buf) then
+        if target_buf and vim.api.nvim_buf_is_valid(target_buf) then
             vim.api.nvim_set_current_win(main_wind)
             vim.api.nvim_set_current_buf(target_buf)
         end
@@ -309,21 +360,18 @@ local function delete_current_item()
     if #state.items == 0 then return end
 
     local target = state.items[state.current_idx]
-
     if vim.api.nvim_get_option_value("modified", { buf = target.bufnr }) then
         log("Delete failed: Buffer has unsaved changes", "WARN")
         return
     end
 
     local ok, err = pcall(vim.api.nvim_buf_delete, target.bufnr, { force = false })
-
     if not ok then
         log("Delete failed: " .. tostring(err), "WARN")
         return
     end
 
     table.remove(state.items, state.current_idx)
-
     if #state.items == 0 then
         hide_window()
         return
@@ -345,6 +393,7 @@ local function switch_select_buffer(is_forward)
     end
     render_list()
 end
+
 local function sort_buffers_by_last_used(bufs)
     local current_buf = vim.api.nvim_get_current_buf()
     table.sort(bufs, function(a, b)
@@ -360,6 +409,7 @@ local function sort_buffers_by_last_used(bufs)
         end
     end)
 end
+
 local function refresh_buffers()
     state.items = {}
     local bufs = vim.fn.getbufinfo({ buflisted = 1 })
@@ -381,57 +431,80 @@ local function refresh_buffers()
         vim.notify("No listed buffers", vim.log.levels.INFO)
         return false
     end
-    if #state.items > 1 then
-        state.current_idx = 2
-    end
+    state.current_idx = (#state.items > 1) and 2 or 1
     return true
 end
-local function start_key_monitor()
-    state.is_active = true
+
+local function prune_invalid_items()
+    for i = #state.items, 1, -1 do
+        if not vim.api.nvim_buf_is_valid(state.items[i].bufnr) then
+            table.remove(state.items, i)
+        end
+    end
+end
+
+local function start_key_monitor(reverse)
+    if state.is_active then
+        switch_select_buffer(not reverse)
+        return
+    end
+
     if state.is_dirty then
         state.is_dirty = false
         refresh_buffers()
+    else
+        prune_invalid_items()
     end
-    if #state.items == 0 then
-        state.is_active = false
-        return
-    end
+
+    if #state.items == 0 then return end
+
+    state.is_active = true
     if #state.items > 1 then
-        state.current_idx = 2
+        state.current_idx = reverse and #state.items or 2
     else
         state.current_idx = 1
     end
+
     open_window()
     render_list()
     M_input.start(M_input.VK.CTRL)
-    vim.schedule(function()
-        while state.is_active do
-            if not M_input.is_key_pressed(M_input.VK.CTRL) then
-                confirm_and_jump()
+
+    stop_timer()
+    state.timer = vim.uv.new_timer()
+    state.timer:start(10, 10, vim.schedule_wrap(function()
+        if not state.is_active then
+            stop_timer()
+            return
+        end
+
+        if not M_input.is_key_pressed(M_input.VK.CTRL) then
+            confirm_and_jump()
+            return
+        end
+
+        while true do
+            local ok, char = pcall(vim.fn.getcharstr, 0)
+            if not ok or char == "" or char == "\0" then
                 break
             end
-            local ok, char = pcall(vim.fn.getcharstr, 0)
-            if ok and char ~= "" and char ~= "\0" then
-                if char == CTRL_TAB then
-                    switch_select_buffer(true)
-                elseif char == CTRL_d then
-                    delete_current_item()
-                elseif char == CTRL_SHIFT_TAB then
-                    switch_select_buffer(false)
-                elseif char == ENTER then
-                    confirm_and_jump()
-                    break
-                elseif char == ESC or char:match("^\x1b%[27") or char == "q" then
-                    hide_window()
-                    break
-                end
+
+            if char == CTRL_SHIFT_TAB or char == SHIFT_TAB or (char == TAB and M_input.is_key_pressed(M_input.VK.SHIFT)) then
+                switch_select_buffer(false)
+            elseif char == CTRL_TAB or char == TAB then
+                switch_select_buffer(true)
+            elseif char == CTRL_d then
+                delete_current_item()
+            elseif char == ENTER then
+                confirm_and_jump()
+                return
+            elseif char == ESC or char:match("^\x1b%[27") or char == "q" then
+                hide_window()
+                return
             end
-            vim.cmd("sleep 10m")
-            vim.cmd("redraw")
         end
-        M_input.stop()
-    end)
+    end))
 end
+
 local function buffer_setup()
     if not state.buf or not vim.api.nvim_buf_is_valid(state.buf) then
         state.buf = vim.api.nvim_create_buf(false, true)
@@ -440,24 +513,74 @@ local function buffer_setup()
         vim.bo[state.buf].swapfile = false
     end
 end
+
 function M.setup()
+    if state.initialized then return end
+
     local group = vim.api.nvim_create_augroup("BufferManager", { clear = true })
-    vim.api.nvim_create_autocmd({ "BufAdd", "BufEnter" }, {
+    vim.api.nvim_create_autocmd({ "BufAdd", "BufEnter", "BufDelete", "BufWipeout" }, {
         group = group,
         callback = function()
             state.is_dirty = true
         end,
     })
+
+    vim.api.nvim_create_autocmd("VimLeavePre", {
+        group = group,
+        callback = function()
+            if state.is_active then
+                hide_window()
+            end
+            if M_input.daemon_job then
+                pcall(vim.fn.jobstop, M_input.daemon_job)
+                M_input.daemon_job = nil
+            end
+            if M_input.x11 and M_input.x11_dpy then
+                pcall(M_input.x11.XCloseDisplay, M_input.x11_dpy)
+                M_input.x11_dpy = nil
+            end
+        end,
+    })
+
     buffer_setup()
+    M_input.start_daemon()
     state.initialized = true
     state.is_dirty = true
+
+    if is_linux and not M_input.x11_dpy then
+        vim.keymap.set("n", "<Tab>", function()
+            if M_input.ctrl_held then
+                vim.schedule(function()
+                    M.switch(M_input.shift_held)
+                end)
+                return ""
+            end
+            return "<Tab>"
+        end, { expr = true, silent = true, desc = "Wayland Ctrl-Tab Fallback" })
+    end
 end
 
-function M.switch()
+function M.switch(reverse)
     if not state.initialized then
         M.setup()
     end
-    start_key_monitor()
+    start_key_monitor(reverse)
 end
+
+function M.is_ctrl_held()
+    if not state.initialized then
+        M.setup()
+    end
+    return M_input.is_key_pressed(M_input.VK.CTRL)
+end
+
+function M.is_shift_held()
+    if not state.initialized then
+        M.setup()
+    end
+    return M_input.is_key_pressed(M_input.VK.SHIFT)
+end
+
+M.setup()
 
 return M

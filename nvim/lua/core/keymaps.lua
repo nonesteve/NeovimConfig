@@ -85,40 +85,18 @@ map("n", "<leader>fp", function() require("util.common").open_project_picker() e
 
 -- ---------- Buffer Mnagement ---------- ---
 map("n", "<C-Tab>", function() require("util.buffer").switch() end, { desc = "切换buffer" })
--- -- ---------- 插件 SNAKCS ---------- ---
--- -- --- Snacks 终端管理 ---
--- map("n", "<leader>tt", function() Snacks.terminal.toggle() end, { desc = "切换悬浮终端" })
--- map("t", "<leader>tt", function() Snacks.terminal.toggle() end, { desc = "切换悬浮终端" })
--- map("n", "<leader>tg", function() Snacks.lazygit() end, { desc = "打开 Lazygit" })
--- -- --- Snacks 优雅删除 Buffer ---
--- map("n", "<leader>q", function() Snacks.bufdelete() end, { desc = "关闭当前文件" })
--- -- --- Snacks 快速切换 Buffer ---
--- map("n", "<C-Tab>", function() require("snacks").picker.buffers() end, { desc = "快速切换 Buffer" })
--- -- --- Snacks 侧边栏 ---
--- map("n", "<leader>e", function() Snacks.explorer() end, { desc = "open File Explorer" })
--- -- 跳转到当前作用域的顶部 (例如函数的 local function ...)
--- map({ "n", "x" }, "[D:\Apps\WezTermD:\Apps\WezTermD:\Apps\WezTermD:\Apps\WezTermD:\Apps\WezTermD:\Apps\WezTermD:\Apps\WezTermD:\Apps\WezTerm[", function() Snacks.scope.jump() end, { desc = "跳转到作用域顶部" })
--- -- 跳转到当前作用域的底部 (例如函数的 end)
--- map({ "n", "x" }, "]]", function() Snacks.scope.jump({ bottom = true }) end, { desc = "跳转到作用域底部" })
--- -- 查看当前文件所有的作用域结构（类似面包屑导航或大纲）
--- map("n", "<leader>ss", function()
---     Snacks.picker.lines({
---         layout = { preset = "vscode" },
---         -- 只搜索当前作用域内的行，或者按作用域过滤
---     })
--- end, { desc = "作用域搜索" })
--- -- --- Snacks 通知历史 ---
--- map("n", "<leader>un", function() Snacks.notifier.show_history() end, { desc = "查看通知历史" })
--- -- --- Snacks 变量跳转 (光标下相同单词) ---
--- map("n", "<M-n>", function() Snacks.words.jump(vim.v.count1) end, { desc = "下一个变量引用" })
--- map("n", "<M-p>", function() Snacks.words.jump(-vim.v.count1) end, { desc = "上一个变量引用" })
 
--- ---------- 插件 FLASH ---------- ---
--- s: 基础跳转，按下后输入字符，屏幕出现标签
--- map({ "n", "x", "o" }, "s", function() require("flash").jump() end, { desc = "Flash 跳转" })
--- -- S: Treesitter 模式，一键选中函数、判断块、循环体
--- map({ "n", "x", "o" }, "S", function() require("flash").treesitter() end, { desc = "Flash 节点选择" })
--- -- r: 远程操作（非常高级），比如 yank 一个远处的单词而不需要跳过去再跳回来
--- map("o", "r", function() require("flash").remote() end, { desc = "远程操作" })
--- -- R: 搜索跳转，对当前的搜索结果进行快速标签化
--- map({ "o", "x" }, "R", function() require("flash").treesitter_search() end, { desc = "搜索跳转" })
+-- ---------- deletion operate optimise ---------- ---
+-- 纯删除操作默认进入黑洞寄存器 ("_)，不污染剪贴板，也不触发 wl-copy 阻塞
+map({ "n", "v" }, "x", '"_x', { noremap = true, silent = true })
+map({ "n", "v" }, "X", '"_X', { noremap = true, silent = true })
+map({ "n", "v" }, "c", '"_c', { noremap = true, silent = true })
+map({ "n", "v" }, "C", '"_C', { noremap = true, silent = true })
+-- Visual 模式下粘贴不覆盖剪贴板
+map("x", "p", '"_dP', { noremap = true, silent = true })
+-- 自动换行切换
+map("x", "p", '"_dP', { noremap = true, silent = true })
+vim.opt.linebreak = true
+map("n", "<A-p>", function()
+  vim.wo.wrap = not vim.wo.wrap
+end, { desc = "Toggle Word Wrap" })
